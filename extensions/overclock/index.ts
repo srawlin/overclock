@@ -14,7 +14,7 @@ import {
 	turnStart,
 } from "./metrics"
 import { registerSubAgentTools } from "./subagents"
-import { logoComponent } from "./logo"
+import { activityComponent, logoComponent, type Activity } from "./logo"
 import { checkPiUpdate } from "./version-check"
 import { envVar } from "./knobs"
 
@@ -95,11 +95,16 @@ export default function overclock(pi: ExtensionAPI) {
 	installProviderTuning(pi)
 	registerSubAgentTools(pi)
 
-	// Startup banner — replaces pi's built-in header in interactive mode.
-	// session_start fires after ui.start(), so the header slot exists.
+	let activeTools = 0
+	function showActivity(ctx: ExtensionContext, activity: Activity) {
+		if (ctx.mode !== "tui") return
+		ctx.ui.setWidget("overclock", (_tui, theme) => activityComponent(theme, activity))
+	}
+
 	pi.on("session_start", (_event, ctx) => {
-		if (!ctx.hasUI) return
-		ctx.ui.setHeader(() => logoComponent())
+		if (ctx.mode !== "tui") return
+		ctx.ui.setHeader((_tui, theme) => logoComponent(theme))
+		showActivity(ctx, { state: "Ready" })
 		checkPiUpdate((m, t) => ctx.ui.notify(m, t))
 	})
 
@@ -216,10 +221,11 @@ export default function overclock(pi: ExtensionAPI) {
 	})
 
 	// Per-tool-call latency (main loop only).
-	pi.on("tool_execution_start", (event) => {
+	pi.on("tool_execution_start", (event, ctx) => {
 		toolStart(event.toolCallId, event.toolName)
+		if (run.t0) showActivity(ctx, { state: "Tools", active: ++activeTools })
 	})
-	pi.on("tool_execution_end", (event) => {
+	pi.on("tool_execution_end", (event, ctx) => {
 		const rec = toolEnd(event.toolCallId, event.isError)
 		if (!rec) return
 		logMetrics({ kind: "tool", name: rec.name, ms: rec.ms, isError: rec.isError })
@@ -227,18 +233,23 @@ export default function overclock(pi: ExtensionAPI) {
 			run.toolTotalMs += rec.ms
 			run.nTools++
 			if (rec.isError) run.toolErrs++
+			activeTools = Math.max(0, activeTools - 1)
+			showActivity(ctx, activeTools ? { state: "Tools", active: activeTools } : { state: "Running" })
 		}
 	})
 
 	// Whole-run rollup: wall clock, turns, throughput, tool time.
-	pi.on("agent_start", () => {
+	pi.on("agent_start", (_event, ctx) => {
 		turnSeq = 0
 		activeTurnKey = undefined
+		activeTools = 0
 		Object.assign(run, { t0: Date.now(), turns: 0, outputTok: 0, firstTokSum: 0, firstTokMin: Infinity, toolTotalMs: 0, nTools: 0, toolErrs: 0 })
+		showActivity(ctx, { state: "Running" })
 	})
-	pi.on("agent_end", () => {
+	pi.on("agent_end", (event, ctx) => {
 		if (!run.t0) return
 		const wallMs = Date.now() - run.t0
+		const tokensPerSec = wallMs > 0 ? Math.round((run.outputTok / (wallMs / 1000)) * 10) / 10 : 0
 		logMetrics({
 			kind: "run_end",
 			wallMs,
@@ -246,12 +257,20 @@ export default function overclock(pi: ExtensionAPI) {
 			outputTok: run.outputTok,
 			avgFirstTokenMs: run.turns ? Math.round(run.firstTokSum / run.turns) : 0,
 			bestFirstTokenMs: run.firstTokMin === Infinity ? 0 : run.firstTokMin,
-			tokensPerSec: wallMs > 0 ? Math.round((run.outputTok / (wallMs / 1000)) * 10) / 10 : 0,
+			tokensPerSec,
 			toolTotalMs: run.toolTotalMs,
 			nTools: run.nTools,
 			toolErrs: run.toolErrs,
 		})
 		run.t0 = 0
+		if (ctx.mode !== "tui") return
+		const last = event.messages.findLast((m) => m.role === "assistant")
+		if (ctx.signal?.aborted || last?.stopReason === "aborted") showActivity(ctx, { state: "Stopped" })
+		else if (!last || last.stopReason === "error") showActivity(ctx, { state: "Error" })
+		else showActivity(ctx, { state: "Last run", wallMs, tokensPerSec, tools: run.nTools, errors: run.toolErrs })
+	})
+	pi.on("agent_settled", (event, ctx) => {
+		if (event.aborted) showActivity(ctx, { state: "Stopped" })
 	})
 
 	pi.on("before_agent_start", (event) => ({

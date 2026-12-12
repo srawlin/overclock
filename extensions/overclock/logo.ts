@@ -1,50 +1,58 @@
-// overclock startup banner — installed via ctx.ui.setHeader in session_start,
-// replacing pi's built-in "pi vX" header in interactive mode.
-//
-// "over" is figlet Slant (literally slanted) + ANSI italic; "clock" is figlet
-// Standard upright. The component is a plain { render } object — pi-tui's
-// Component is structural, so no pi-tui import needed.
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent"
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui"
 
-const ITALIC = "\x1b[3m"
-const ITALIC_OFF = "\x1b[23m"
-const DIM = "\x1b[2m"
-const RESET = "\x1b[0m"
+type Palette = Pick<ExtensionContext["ui"]["theme"], "fg" | "bold">
 
-// figlet "Slant" over + figlet "Standard" clock, merged at a fixed 24-col split.
-const OVER = [
-	"                        ",
-	"  ____ _   _____  _____ ",
-	" / __ \\ | / / _ \\/ ___/ ",
-	"/ /_/ / |/ /  __/ /     ",
-	"\\____/|___/\\___/_/      ",
-]
+export function logoComponent(theme: Palette) {
+	return {
+		render(width: number) {
+			const title = theme.bold(theme.fg("accent", "ALIAS") + " OVERCLOCK")
+			if (width < 32) return [truncateToWidth(title, width, "")]
+			const commands = theme.fg("muted", "/model   /settings   /exit")
+			if (width < 56) return [title, commands]
 
-const CLOCK = [
-	"       _            _",
-	"   ___| | ___   ___| | __",
-	"  / __| |/ _ \\ / __| |/ /",
-	" | (__| | (_) | (__|   <",
-	"  \\___|_|\\___/ \\___|_|\\_\\",
-]
-
-const TAGLINE = "Cerebras-fast coding agent"
-const DISCLAIMER = "personal project — not affiliated with Cerebras"
-
-/** Logo lines with ANSI styling applied (over = italic, tagline = dim). */
-export function logoLines(): string[] {
-	return [
-		"",
-		...OVER.map((line, i) => `${ITALIC}${line}${ITALIC_OFF}${CLOCK[i]}`),
-		`    ${DIM}${TAGLINE}${RESET}`,
-		`    ${DIM}${DISCLAIMER}${RESET}`,
-		"",
-	]
+			const mark = ["     /\\    ", "    /  \\   ", "   / /\\ \\  ", "  /_/  \\_\\ "]
+			const details = [
+				title,
+				theme.fg("muted", "Fast inference coding agent"),
+				theme.fg("dim", "Not affiliated with Cerebras"),
+				commands,
+			]
+			return mark.map((row, i) => truncateToWidth(theme.fg("accent", row) + "  " + details[i], width))
+		},
+		invalidate: () => {},
+	}
 }
 
-/** pi-tui Component rendering the logo verbatim (no word-wrap). */
-export function logoComponent() {
+export type Activity =
+	| { state: "Ready" | "Running" | "Stopped" | "Error" }
+	| { state: "Tools"; active: number }
+	| { state: "Last run"; wallMs: number; tokensPerSec: number; tools: number; errors: number }
+
+/** Keep the native footer for model, context, branch and other extensions. */
+export function activityComponent(theme: Palette, activity: Activity) {
 	return {
-		render: () => logoLines(),
+		render(width: number) {
+			const color = activity.state === "Error" ? "error" : activity.state === "Stopped" ? "warning" : "accent"
+			const label = activity.state === "Tools" ? `Tools × ${activity.active}` : activity.state
+			let line = theme.fg(color, label)
+			if (width >= 24) line = theme.fg("dim", "ALIAS / ") + line
+			if (activity.state === "Last run") {
+				const { errors, tools, wallMs, tokensPerSec } = activity
+				const parts = [
+					...(errors ? [theme.fg("warning", `${errors} tool error${errors === 1 ? "" : "s"}`)] : []),
+					`${Math.round(tokensPerSec)} tok/s`,
+					wallMs < 1000 ? `${wallMs} ms` : `${(wallMs / 1000).toFixed(1)} s`,
+					`${tools} tool${tools === 1 ? "" : "s"}`,
+				]
+				for (const part of parts) {
+					const next = line + theme.fg("dim", "  ·  ") + part
+					if (visibleWidth(next) > width) break
+					line = next
+				}
+			}
+			return [truncateToWidth(line, width, "")]
+		},
 		invalidate: () => {},
 	}
 }

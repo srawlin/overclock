@@ -1,6 +1,7 @@
 import { OVERCLOCK_GUIDANCE } from "../extensions/overclock/prompt"
 import { registerSubAgentTools, resolveSubAgentModel } from "../extensions/overclock/subagents"
-import { logoLines } from "../extensions/overclock/logo"
+import { visibleWidth } from "@earendil-works/pi-tui"
+import { stripVTControlCharacters } from "node:util"
 import { newerVersion } from "../extensions/overclock/version-check"
 import overclock, { resolveApiBase } from "../extensions/overclock"
 import { mkdtempSync } from "node:fs"
@@ -136,12 +137,64 @@ check("/exit command registered", exitCmd !== undefined)
 	check("/exit skips abort when idle", shutdownCalled && !abortCalled)
 }
 
-// --- logo banner ---
-const lines = logoLines()
-const joined = lines.join("\n")
-check("logo renders 5 art rows + tagline + disclaimer + padding", lines.length === 9)
-check("logo has italic ANSI on over", joined.includes("\x1b[3m") && joined.includes("\x1b[23m"))
-check("logo contains both words' glyphs", joined.includes("_____  _____") && joined.includes("\\___|_|"))
+// --- ALIAS Overclock TUI ---
+{
+	process.env.PI_OFFLINE = "1"
+	const theme = {
+		fg: (_color: string, text: string) => `\x1b[36m${text}\x1b[39m`,
+		bold: (text: string) => `\x1b[1m${text}\x1b[22m`,
+	}
+	type Component = { render(width: number): string[] }
+	type Factory = (tui: unknown, palette: typeof theme) => Component
+	let header!: Component
+	let widget!: Component
+	const tui = {
+		mode: "tui",
+		hasUI: true,
+		ui: {
+			setHeader(factory: Factory) { header = factory({}, theme) },
+			setWidget(_key: string, factory: Factory) { widget = factory({}, theme) },
+		},
+	}
+	const text = (component: Component, width = 80) => stripVTControlCharacters(component.render(width).join("\n"))
+	const status = () => text(widget)
+	for (const mode of ["rpc", "json", "print"]) {
+		const other = { mode, hasUI: mode === "rpc" }
+		handlers.session_start({}, other)
+		handlers.agent_start({}, other)
+		handlers.agent_end({ messages: [] }, other)
+	}
+	check("no TUI installed outside interactive mode", !header && !widget)
+	handlers.session_start({}, tui)
+	check("header brands ALIAS Overclock", text(header).includes("ALIAS OVERCLOCK"))
+	check("command hints fit a small terminal", text(header, 32).includes("/exit"))
+	check("narrow header collapses", text(header, 16) === "ALIAS OVERCLOCK")
+	check("idle status", status().includes("Ready"))
+	handlers.agent_start({}, tui)
+	check("prompt running", status().includes("Running"))
+	const tool = { toolCallId: "a", toolName: "read" }
+	handlers.tool_execution_start(tool, tui)
+	handlers.tool_execution_start({ ...tool, toolCallId: "b" }, tui)
+	check("parallel tools", status().includes("Tools × 2"))
+	handlers.tool_execution_end({ ...tool, isError: true }, tui)
+	check("one tool remains", status().includes("Tools × 1"))
+	handlers.tool_execution_end({ ...tool, toolCallId: "b", isError: false }, tui)
+	check("returns to running after tools", status().includes("Running"))
+	const end = (stopReason: string) => handlers.agent_end({ messages: [{ role: "assistant", stopReason }] }, tui)
+	end("stop")
+	check("summary reports throughput and tools", /Last run.*1 tool error.*tok\/s.*2 tools/.test(status()))
+	check("ANSI rows fit when resized", Array.from({ length: 121 }, (_, w) => w).every((width) =>
+		[...header.render(width), ...widget.render(width)].every((row) => visibleWidth(row) <= width),
+	))
+	handlers.agent_start({}, tui)
+	end("error")
+	check("provider error replaces summary", status().includes("Error") && !status().includes("tok/s"))
+	handlers.agent_start({}, tui)
+	end("aborted")
+	check("cancelled prompt", status().includes("Stopped"))
+	handlers.session_start({}, tui)
+	check("new session clears old status", status().includes("Ready"))
+}
 
 // --- system prompt rebrands pi → overclock (model-facing identity) ---
 {

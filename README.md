@@ -29,20 +29,51 @@ overclock is a thin extension on top of [`pi-coding-agent`](https://github.com/e
 
 ## Install
 
+You'll need Git, Node.js ≥ 22.19 with npm, and a [Cerebras API key](https://cloud.cerebras.ai).
+
+From the root of an existing checkout, run:
+
+```bash
+./install.sh
+```
+
+Or install without cloning the repo first:
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/srawlin/overclock/main/install.sh | bash
 ```
 
-The installer clones to `~/.local/share/overclock`, links `overclock` into `~/.local/bin`, and prompts for your [Cerebras API key](https://cloud.cerebras.ai). Requires Node ≥ 22.19 and git.
+Both commands install `main` by default, even when run from a different branch. The installer sets up `~/.local/share/overclock` and links the CLI to `~/.local/bin/overclock`. **Reinstalling discards local changes in the install directory.**
 
+If no key is configured, paste it at the hidden `CEREBRAS_API_KEY` prompt, **not at the shell prompt**. The installer saves it to `~/.config/overclock/env` with owner-only permissions (`0600`).
 
-**Manual:**
+**Manual alternative:** To run a development checkout directly, configure `CEREBRAS_API_KEY` as described under [Configuration](#configuration) and use `./bin/overclock` instead of `overclock` in the checks below.
 
 ```bash
-git clone git@github.com:srawlin/overclock.git && cd overclock
+git clone https://github.com/srawlin/overclock.git && cd overclock
 npm install
 ./bin/overclock
 ```
+
+## Verify the installation
+
+**1. Check startup.** Run `overclock`. The interactive prompt should open with `qwen-3.8-27b` by default. Press Ctrl-D to exit. If the command isn't found, add `~/.local/bin` to your `PATH` or use `~/.local/bin/overclock` directly.
+
+**2. Check authentication.** Startup alone doesn't validate the key. This check and the next send live requests to Cerebras and use API tokens. `--safe` restricts the agent to read-only tools; `-p` prints the response and exits.
+
+```bash
+overclock --safe -p "Do not use any tools or read any files. Reply with exactly: OVERCLOCK_API_OK"
+```
+
+Expect `OVERCLOCK_API_OK`. If you get `401: Wrong API Key`, Cerebras was reachable but rejected the key. An exported `CEREBRAS_API_KEY` takes precedence over the saved file. If it's stale, run `unset CEREBRAS_API_KEY` in the current shell. To replace a saved key, edit the `CEREBRAS_API_KEY` entry in `~/.config/overclock/env` with a local text editor, then retry. Revoke any key exposed in shell history or chat.
+
+**3. Check response generation.** Ask for a calculation and an explanation rather than a fixed reply:
+
+```bash
+overclock --safe -p "Do not use tools or read files. Calculate 17 * 23, then explain in one sentence why a binary search requires sorted input."
+```
+
+Expect **391** and an explanation that sorted order lets each comparison rule out one side of the search range. The wording can vary.
 
 ## Use it
 
@@ -54,7 +85,9 @@ overclock --session <id> # resume a specific session (shown on exit)
 overclock --safe         # read-only: no bash/writes/delegate/verify, no project config or MCP servers
 ```
 
-Exit with `/exit`, `/quit`, or Ctrl-D — the session-resume hint printed on exit is already `overclock`-branded.
+In the **ALIAS Overclock** terminal UI, use `/model` to select a model or `/settings` to change preferences. The line above the editor shows `Ready`, `Running`, or the number of active tools. After a run it shows output tokens per second (including time spent in tools), elapsed time, and tool counts as space allows. `Stopped` and `Error` distinguish interrupted and failed runs.
+
+Exit with `/exit`, `/quit`, or Ctrl-D on an empty prompt.
 
 ## Configuration
 
