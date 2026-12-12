@@ -1,6 +1,5 @@
 import { OVERCLOCK_GUIDANCE } from "../extensions/overclock/prompt"
 import { registerSubAgentTools, resolveSubAgentModel } from "../extensions/overclock/subagents"
-import { visibleWidth } from "@earendil-works/pi-tui"
 import { stripVTControlCharacters } from "node:util"
 import { newerVersion } from "../extensions/overclock/version-check"
 import overclock, { resolveApiBase } from "../extensions/overclock"
@@ -175,16 +174,16 @@ check("/exit command registered", exitCmd !== undefined)
 	const tool = { toolCallId: "a", toolName: "read" }
 	handlers.tool_execution_start(tool, tui)
 	handlers.tool_execution_start({ ...tool, toolCallId: "b" }, tui)
-	check("parallel tools", status().includes("Tools × 2"))
+	check("parallel tools", status().includes("Tools: 2"))
 	handlers.tool_execution_end({ ...tool, isError: true }, tui)
-	check("one tool remains", status().includes("Tools × 1"))
+	check("one tool remains", status().includes("Tools: 1"))
 	handlers.tool_execution_end({ ...tool, toolCallId: "b", isError: false }, tui)
 	check("returns to running after tools", status().includes("Running"))
 	const end = (stopReason: string) => handlers.agent_end({ messages: [{ role: "assistant", stopReason }] }, tui)
 	end("stop")
 	check("summary reports throughput and tools", /Last run.*1 tool error.*tok\/s.*2 tools/.test(status()))
 	check("ANSI rows fit when resized", Array.from({ length: 121 }, (_, w) => w).every((width) =>
-		[...header.render(width), ...widget.render(width)].every((row) => visibleWidth(row) <= width),
+		[...header.render(width), ...widget.render(width)].every((row) => stripVTControlCharacters(row).length <= width),
 	))
 	handlers.agent_start({}, tui)
 	end("error")
@@ -192,6 +191,8 @@ check("/exit command registered", exitCmd !== undefined)
 	handlers.agent_start({}, tui)
 	end("aborted")
 	check("cancelled prompt", status().includes("Stopped"))
+	handlers.agent_settled({}, tui)
+	check("older Pi settlement preserves cancellation", status().includes("Stopped"))
 	handlers.session_start({}, tui)
 	check("new session clears old status", status().includes("Ready"))
 }

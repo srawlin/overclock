@@ -270,7 +270,7 @@ export default function overclock(pi: ExtensionAPI) {
 		else showActivity(ctx, { state: "Last run", wallMs, tokensPerSec, tools: run.nTools, errors: run.toolErrs })
 	})
 	pi.on("agent_settled", (event, ctx) => {
-		if (event.aborted) showActivity(ctx, { state: "Stopped" })
+		if ("aborted" in event && event.aborted) showActivity(ctx, { state: "Stopped" })
 	})
 
 	pi.on("before_agent_start", (event) => ({
